@@ -752,16 +752,11 @@ try{ const t=localStorage.getItem("gandia-tema"); if(t) document.documentElement
 <script src="data/calendario.js"></script>
 <!--AVISOS-ESTUDIO-->
 <script>window.AVISO_CFG={"id": "gandia"};
-/* ============ 🔔 Aviso diario de las 20:00 + 🧠 Curva del olvido + 🎉 canción cada 5 temas + 😤 «¡estás vaga!» ============
-   Módulo común para todas las apps de oposiciones (Proyectos_Claude\Comun_Avisos). Se mete con poner_en_apps.py.
-   Config: window.AVISO_CFG = { id:"sanidad", temas:["T1",…] | null, nombres:{T1:"…"} }
-   - Apps con motor Sanidad (Store + QUESTIONS): lo hecho cada día sale de las respuestas guardadas (con su hora);
-     los temas, de las preguntas; un tema cuenta como terminado con 20 preguntas respondidas o si lo marcas.
-   - Apps sencillas: cada vez que la app guarda progreso cuenta como actividad del día; los temas se marcan a mano. */
 (function(){
 if(window.__avisosEstudio) return; window.__avisosEstudio=1;
 const CFG=window.AVISO_CFG||{}, ID=CFG.id||location.pathname.replace(/[^a-z0-9]/gi,"").slice(-30)||"app";
 const LK="avisos-estudio:"+ID;
+let DLP=null; try{ if(window.claude&&typeof window.claude.use==="function") DLP=window.claude.use("downloads").catch(()=>null); }catch(e){}
 const pad=n=>String(n).padStart(2,"0");
 const isoD=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
 const parseD=s=>{ const [y,m,d]=String(s).split("-").map(Number); return new Date(y,(m||1)-1,d||1); };
@@ -941,7 +936,11 @@ function ics(){
   const s=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//estudio//avisos//ES","BEGIN:VEVENT","UID:aviso20-"+ID+"-"+Date.now(),"DTSTAMP:"+new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z",
     "DTSTART:"+st,"DURATION:PT15M","RRULE:FREQ=DAILY","SUMMARY:📚 ¿Has estudiado hoy? "+nm.replace(/[,;\n]/g," "),"DESCRIPTION:Abre la app y mira si hoy has hecho algo: "+url,"URL:"+url,
     "BEGIN:VALARM","ACTION:DISPLAY","DESCRIPTION:¿Has estudiado hoy?","TRIGGER:PT0M","END:VALARM","END:VEVENT","END:VCALENDAR"].join("\r\n");
-  const A=document.createElement("a"); A.href=URL.createObjectURL(new Blob([s],{type:"text/calendar"})); A.download="aviso_estudio_20h.ics"; document.body.appendChild(A); A.click(); A.remove();
+  const blob=new Blob([s],{type:"text/calendar"}), fn="aviso_estudio_20h.ics";
+  const enlace=()=>{ const A=document.createElement("a"); A.href=URL.createObjectURL(blob); A.download=fn; document.body.appendChild(A); A.click(); A.remove(); };
+  // dentro de un artefacto las descargas van por su permiso «downloads»
+  if(DLP){ Promise.race([DLP,new Promise(r=>setTimeout(()=>r(undefined),3000))]).then(d=>{ if(d&&d.save) d.save({filename:fn,data:blob}).catch(()=>{}); else enlace(); }); }
+  else enlace();
 }
 document.addEventListener("change",e=>{ const c=e.target.closest('[data-av="on"]'); if(!c) return; const d=D(); d.on=c.checked; if(d.on) d.desde=hoy(); save(); repinta(); });
 document.addEventListener("click",e=>{
