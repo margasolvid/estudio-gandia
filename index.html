@@ -750,5 +750,227 @@ try{ const t=localStorage.getItem("gandia-tema"); if(t) document.documentElement
 </script>
 
 <script src="data/calendario.js"></script>
+<!--AVISOS-ESTUDIO-->
+<script>window.AVISO_CFG={"id": "gandia"};
+/* ============ 🔔 Aviso diario de las 20:00 + 🧠 Curva del olvido + 🎉 canción cada 5 temas + 😤 «¡estás vaga!» ============
+   Módulo común para todas las apps de oposiciones (Proyectos_Claude\Comun_Avisos). Se mete con poner_en_apps.py.
+   Config: window.AVISO_CFG = { id:"sanidad", temas:["T1",…] | null, nombres:{T1:"…"} }
+   - Apps con motor Sanidad (Store + QUESTIONS): lo hecho cada día sale de las respuestas guardadas (con su hora);
+     los temas, de las preguntas; un tema cuenta como terminado con 20 preguntas respondidas o si lo marcas.
+   - Apps sencillas: cada vez que la app guarda progreso cuenta como actividad del día; los temas se marcan a mano. */
+(function(){
+if(window.__avisosEstudio) return; window.__avisosEstudio=1;
+const CFG=window.AVISO_CFG||{}, ID=CFG.id||location.pathname.replace(/[^a-z0-9]/gi,"").slice(-30)||"app";
+const LK="avisos-estudio:"+ID;
+const pad=n=>String(n).padStart(2,"0");
+const isoD=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const parseD=s=>{ const [y,m,d]=String(s).split("-").map(Number); return new Date(y,(m||1)-1,d||1); };
+const hoy=()=>isoD(new Date());
+const dias=(a,b)=>Math.round((parseD(b)-parseD(a))/864e5);
+const fmt=s=>s?parseD(s).toLocaleDateString("es-ES",{day:"numeric",month:"short"}):"—";
+const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const PREG=()=>{ try{ if(typeof QS!=="undefined"&&Array.isArray(QS)&&QS.length) return QS; }catch(e){} return window.QUESTIONS||[]; };
+const IV={m:7,r:15,b:21}, NIV={b:"😊 Bien",r:"😐 Regular",m:"😟 Mal"};
+
+/* ---- datos: dentro del progreso de la app si tiene Store (así va en Exportar/Importar), si no en el navegador ---- */
+const hasStore=()=>{ try{ return typeof Store!=="undefined" && Store && Store.data && typeof Store.data==="object"; }catch(e){ return false; } };
+let LOC=null;
+function D(){
+  let d;
+  if(hasStore()){ d=Store.data.avisos; if(!d){ let old=null; try{ old=JSON.parse(localStorage.getItem(LK)||"null"); }catch(e){} d=Store.data.avisos=old||{}; } }
+  else { if(!LOC){ try{ LOC=JSON.parse(localStorage.getItem(LK)||"null"); }catch(e){} LOC=LOC||{}; } d=LOC; }
+  if(d.on===undefined) d.on=true; d.desde=d.desde||hoy(); d.cel=d.cel||[]; d.act=d.act||{}; d.curva=d.curva||{};
+  return d;
+}
+const realSet=Storage.prototype.setItem;
+function save(){ const d=D(); try{ realSet.call(localStorage,LK,JSON.stringify(d)); }catch(e){} if(hasStore()){ try{ Store.save(); }catch(e){} } }
+
+/* ---- actividad: cada vez que la app guarda su progreso ---- */
+const UI=/(tema|theme|modo|cat|exig|nota0|zoom|font|lang|idioma)$|-th$/i;
+let lastAct=0;
+Storage.prototype.setItem=function(k,v){
+  const r=realSet.apply(this,arguments);
+  try{ if(this===localStorage && k!==LK && !UI.test(k) && !hasStore() && performance.now()>5000 && Date.now()-lastAct>1500){ lastAct=Date.now(); const d=D(); d.act[hoy()]=(d.act[hoy()]||0)+1; const ks=Object.keys(d.act).sort(); while(ks.length>60) delete d.act[ks.shift()]; realSet.call(localStorage,LK,JSON.stringify(d)); } }catch(e){}
+  return r;
+};
+function respuestas(){ try{ return hasStore()&&Store.data.answers?Store.data.answers:null; }catch(e){ return null; } }
+function hecho(dia){
+  const A=respuestas(); let q=0;
+  if(A) for(const v of Object.values(A)) if(v&&v.t&&isoD(new Date(v.t))===dia) q++;
+  let ex=0; try{ if(hasStore()){ for(const x of (Store.data.exams||[])) if(x.t&&isoD(new Date(x.t))===dia) ex++;
+    const p=Store.data.plan; if(p&&p.done) for(const v of Object.values(p.done)) if(typeof v==="number"&&isoD(new Date(v))===dia) ex++; } }catch(e){}
+  const a=D().act[dia]||0;
+  return {q,ex,a,algo:A?(q+ex)>0:a>0};
+}
+function txtHoy(h){
+  if(!h.algo) return "❌ Hoy todavía no has hecho nada.";
+  if(h.q||h.ex){ const p=[]; if(h.q) p.push(h.q+" pregunta"+(h.q>1?"s":"")); if(h.ex) p.push(h.ex+" tarea"+(h.ex>1?"s":"")+" o examen"+(h.ex>1?"es":"")); return "✅ Hoy llevas "+p.join(" y ")+". ¡Muy bien!"; }
+  return "✅ Hoy has estudiado. ¡Muy bien!";
+}
+
+/* ---- temas ---- */
+function natural(a,b){ return String(a).localeCompare(String(b),"es",{numeric:true}); }
+let TEMAS=null, NOMBRES={}, CAMPO="tema";
+function temas(){
+  if(TEMAS) return TEMAS;
+  NOMBRES=Object.assign({},CFG.nombres||{});
+  let t=CFG.temas&&CFG.temas.length?CFG.temas.slice():null;
+  if(!t){ const Q=PREG(); const s=new Set(); for(const q of Q){ if(q&&q.tema) s.add(String(q.tema)); } if(s.size) t=[...s].sort(natural); }
+  // sin temas en las preguntas pero con leyes (Alcoy2): cada ley cuenta como un «tema»
+  if(!t&&window.LAWS){ const Q=PREG(), s={}; for(const q of Q){ if(q&&q.law&&window.LAWS[q.law]) s[q.law]=1; }
+    const k=Object.keys(window.LAWS).filter(x=>s[x]); if(k.length){ CAMPO="law"; t=k; for(const x of k){ const L=window.LAWS[x]; NOMBRES[x]=L.short||L.name||x; } } }
+  if(t&&window.LAWS){ for(const L of Object.values(window.LAWS)){ if(L&&L.temas&&L.temas.length===1&&L.name&&!NOMBRES[L.temas[0]]) NOMBRES[L.temas[0]]=L.name; } }
+  if(!t){ const n=D().ntemas||CFG.ntemas||0; t=[]; for(let i=1;i<=n;i++) t.push("Tema "+i); }
+  return TEMAS=t;
+}
+function statsT(k){
+  const A=respuestas(); if(!A) return null; const Q=PREG(); let n=0,ok=0,tot=0,first=0;
+  for(const q of Q){ if(String(q[CAMPO])!==k) continue; tot++; const a=A[q.id]; if(!a) continue; n++; if(a.ok) ok++; if(a.t&&(!first||a.t<first)) first=a.t; }
+  return {n,ok,tot,first};
+}
+function estado(k){
+  const c=D().curva[k]||{}, s=statsT(k); let est=c.est||null;
+  if(!est&&s&&s.first&&(s.n>=20||(s.tot&&s.n>=s.tot))) est=isoD(new Date(s.first));
+  if(!est) return {k,c,s,est:null};
+  const ult=(c.rev&&c.rev.length)?c.rev[c.rev.length-1]:est;
+  const prox=isoD(new Date(parseD(ult).getTime()+IV[c.niv||"r"]*864e5));
+  return {k,c,s,est,ult,prox,falta:dias(hoy(),prox)};
+}
+function terminados(){ return temas().map(estado).filter(e=>e.est); }
+function semana(){
+  const f=terminados().map(e=>e.est).sort(), ult=f[f.length-1]||null;
+  const ref=[ult,D().desde].filter(Boolean).filter(x=>x<=hoy()).sort().pop()||hoy();
+  return {n:f.length,ult,sin:dias(ref,hoy())};
+}
+
+/* ---- sonido y voz ---- */
+let AC=null;
+function nota(f,t0,d){ const o=AC.createOscillator(), g=AC.createGain(); o.type="triangle"; o.frequency.value=f; g.gain.setValueAtTime(0,t0); g.gain.linearRampToValueAtTime(.22,t0+.02); g.gain.exponentialRampToValueAtTime(.001,t0+d); o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0+d+.05); }
+function melodia(M){ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); if(AC.state==="suspended") AC.resume(); let t=AC.currentTime+.05; for(const [f,d] of M){ if(f) nota(f,t,d*.95); t+=d; } return t-AC.currentTime; }catch(e){ return 0; } }
+function voz(frases,rate,pitch){ try{ const s=window.speechSynthesis; if(!s) return; s.cancel(); const V=s.getVoices(); const v=V.find(x=>/^es[-_]ES/i.test(x.lang))||V.find(x=>/^es/i.test(x.lang));
+  for(const f of frases){ const u=new SpeechSynthesisUtterance(f); u.lang="es-ES"; if(v) u.voice=v; u.rate=rate||1; u.pitch=pitch||1.2; s.speak(u); } }catch(e){} }
+const C5=523.25,D5=587.33,E5=659.25,F5=698.46,G5=783.99,A5=880,B5=987.77,C6=1046.5;
+const FELIZ=[[G5,.18],[G5,.18],[C6,.36],[B5,.18],[A5,.18],[G5,.36],[E5,.18],[F5,.18],[G5,.36],[0,.12],[A5,.18],[G5,.18],[F5,.18],[E5,.18],[D5,.36],[G5,.18],[C6,.7]];
+function cancion(n){ const dur=melodia(FELIZ); setTimeout(()=>voz(["¡Felicidades!",`Ya llevas ${n} temas.`,"¡Ahí está tu futuro!"],.95,1.35),dur*1000+150); setTimeout(()=>melodia(FELIZ),dur*1000+5200); }
+
+/* ---- ventanas ---- */
+function css(){ if(document.getElementById("avcss")) return; const s=document.createElement("style"); s.id="avcss"; s.textContent=`
+.avpop{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center;overflow:hidden;font-family:system-ui,Segoe UI,Arial,sans-serif}
+.avcard{background:#fff;color:#222;border-radius:16px;padding:22px 26px;max-width:420px;width:90%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.4);position:relative;z-index:2}
+.avcard h3{margin:6px 0 10px;font-size:24px}.avpop.vaga .avcard{border:4px solid #e53935}.avpop.fiesta .avcard{border:4px solid #fbbf24}
+.avconf{position:absolute;top:-40px;font-style:normal;font-size:26px;animation:avfall 3.2s linear forwards;z-index:1}@keyframes avfall{to{transform:translateY(110vh) rotate(540deg)}}
+.avb{border:1px solid #bbb;background:#f4f4f4;color:#222;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:13px}.avb.p{background:#2563eb;color:#fff;border-color:#2563eb}.avb.on{background:#16a34a;color:#fff;border-color:#16a34a}
+.avpanel{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:99998;display:flex;align-items:flex-start;justify-content:center;overflow:auto;font-family:system-ui,Segoe UI,Arial,sans-serif}
+.avpw{background:#fff;color:#222;border-radius:14px;margin:24px 10px;padding:16px 18px;max-width:820px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.avpw h3{margin:0 0 8px;font-size:20px;display:flex;justify-content:space-between;align-items:center}
+.avbox{border:2px solid #f59e0b;border-radius:12px;padding:10px 14px;margin:10px 0}
+.avhoy{margin:8px 0;padding:8px 10px;border-radius:8px;font-size:16px;font-weight:600}.avhoy.si{background:#e8f5e9;color:#1b5e20}.avhoy.no{background:#ffebee;color:#b71c1c}
+.avd{display:inline-block;text-align:center;margin:0 3px;padding:2px 6px;border-radius:6px;font-size:12px}.avd b{display:block}.avd.si{background:#c8e6c9;color:#1b5e20}.avd.no{background:#ffcdd2;color:#b71c1c}
+.avcs{font-size:13px;color:#555;margin:4px 0}.avbt{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.avtab{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}.avtab td,.avtab th{border-bottom:1px solid #e5e5e5;padding:5px 4px;text-align:left;vertical-align:middle}
+.avtab tr.due td{background:#fff3e0}.avtab tr.late td{background:#ffebee}
+#avFloat{position:fixed;right:14px;bottom:14px;z-index:9990;border-radius:24px;padding:10px 14px;font-size:15px;border:0;background:#f59e0b;color:#222;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
+`; document.head.appendChild(s); }
+function pop(html,cls){
+  css(); const o=document.createElement("div"); o.className="avpop "+(cls||"");
+  o.innerHTML=`<div class="avcard">${html}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="avb p" data-avx="p">🧠 Ver mi curva y avisos</button><button class="avb" data-avx="x">Cerrar</button></div></div>`;
+  o.addEventListener("click",e=>{ const b=e.target.closest("[data-avx]"); if(!b&&e.target!==o) return; o.remove(); if(b&&b.dataset.avx==="p") panel(); });
+  document.body.appendChild(o);
+  if(cls==="fiesta"){ for(let i=0;i<70;i++){ const c=document.createElement("i"); c.className="avconf"; c.textContent=["🎉","🎊","⭐","📚","🌟"][i%5]; c.style.left=Math.random()*100+"%"; c.style.animationDelay=(Math.random()*1.5)+"s"; o.appendChild(c); } }
+}
+function noti(t,b){ try{ if("Notification" in window&&Notification.permission==="granted") new Notification(t,{body:b}); }catch(e){} }
+
+function celebrar(force){
+  const d=D(), n=terminados().length, hito=Math.floor(n/5)*5;
+  if(!force&&(!hito||d.cel.includes(hito))) return false;
+  if(!force){ d.cel.push(hito); save(); }
+  const m=force?Math.max(5,hito):hito;
+  pop(`<div style="font-size:54px">🎉</div><h3>¡Felicidades!</h3><p>Ya llevas <b>${m} temas</b> terminados.</p><p style="font-size:20px"><b>¡Ahí está tu futuro!</b> 🌟</p>`,"fiesta"); cancion(m); return true;
+}
+function vaga(force){
+  const d=D(), s=semana();
+  if(!force&&(!d.on||s.sin<7||d.vaga===hoy()||!temas().length)) return false;
+  if(!force){ d.vaga=hoy(); save(); }
+  pop(`<div style="font-size:54px">😤</div><h3>¡Estás vaga! ¡Empieza ya!</h3><p>${s.ult?`Tu último tema terminado fue hace <b>${dias(s.ult,hoy())} días</b>.`:`Llevas <b>${Math.max(7,s.sin)} días</b> sin terminar ningún tema.`}</p><p>Ponte hoy con lo que toca. 💪</p>`,"vaga");
+  melodia([[392,.25],[330,.25],[262,.5]]); setTimeout(()=>voz(["Llevas una semana sin terminar ningún tema.","¡Estás vaga! ¡Empieza ya!"],1,1.1),900);
+  noti("¡Estás vaga! ¡Empieza ya!","Llevas una semana sin terminar ningún tema."); return true;
+}
+function veinte(force){
+  const d=D(); if(!force&&(!d.on||new Date().getHours()<20||d.visto===hoy())) return false;
+  if(!force){ d.visto=hoy(); save(); }
+  const h=hecho(hoy());
+  pop(`<div style="font-size:54px">${h.algo?"👏":"🔔"}</div><h3>Aviso de las 20:00</h3><p style="font-size:17px">${txtHoy(h)}</p>${h.algo?"":"<p>Aún estás a tiempo: haz aunque sean 20 preguntas. 💪</p>"}`,h.algo?"":"vaga");
+  if(!h.algo) melodia([[523,.2],[659,.2],[523,.3]]);
+  noti("Aviso de las 20:00",txtHoy(h)); return true;
+}
+function check(){ try{ if(celebrar()) return; if(vaga()) return; veinte(); }catch(e){} }
+
+/* ---- panel: aviso + curva del olvido ---- */
+function ultimos(){ const r=[]; for(let i=6;i>=0;i--){ const x=new Date(); x.setDate(x.getDate()-i); const k=isoD(x), h=hecho(k); r.push(`<span class="avd ${h.algo?"si":"no"}" title="${k}">${x.toLocaleDateString("es-ES",{weekday:"short"}).slice(0,2)}<b>${h.algo?"✔":"✘"}</b></span>`); } return r.join(""); }
+function avisoHTML(){
+  const d=D(), h=hecho(hoy()), s=semana(), n=s.n, T=temas().length, perm=("Notification" in window)?Notification.permission:"no";
+  return `<div class="avbox"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b>🔔 Aviso diario de las 20:00</b><label style="cursor:pointer;font-weight:600"><input type="checkbox" data-av="on" ${d.on?"checked":""}> ${d.on?"Activado":"Desactivado"}</label></div>
+   <div class="avhoy ${h.algo?"si":"no"}">${txtHoy(h)}</div>
+   <div class="avcs">Últimos 7 días: ${ultimos()}</div>
+   <div class="avcs">🎉 Temas terminados: <b>${n}</b>${T?` de ${T}`:""} · ${T&&n>=T?"¡Todos!":`te faltan ${5-(n%5)} para la próxima canción de felicidades`} · ${s.sin>=7?"<b style='color:#c62828'>¡llevas una semana sin terminar ningún tema!</b>":`días sin terminar un tema: ${s.sin} (a los 7 te aviso)`}</div>
+   <div class="avcs">A las 20:00, con la app abierta (o al abrirla después), te digo si hoy has hecho algo. La casilla apaga o enciende el aviso y el «¡estás vaga!».</div>
+   <div class="avbt">${perm==="default"?`<button class="avb" data-av="perm">🔔 Permitir avisos del navegador</button>`:""}<button class="avb" data-av="ics" title="Recordatorio diario a las 20:00 en el calendario del móvil; al tocarlo se abre la app">📲 Añadir el aviso a mi calendario del móvil</button><button class="avb" data-av="t20">Probar aviso 20:00</button><button class="avb" data-av="tcel">Probar canción 🎉</button><button class="avb" data-av="tvag">Probar «¡estás vaga!»</button></div></div>`;
+}
+function curvaHTML(){
+  const T=temas(), auto=!!respuestas();
+  if(!T.length) return `<div class="avbox"><b>🧠 Curva del olvido</b><p class="avcs">¿Cuántos temas tiene tu oposición? <input type="number" min="1" max="200" id="avNT" style="width:70px"> <button class="avb p" data-av="nt">Guardar</button></p></div>`;
+  const E=T.map(estado), due=E.filter(e=>e.est&&e.falta<=0).length;
+  const rows=E.map(e=>{ const nm=NOMBRES[e.k]; const lbl=CAMPO==="law"?`<b>${esc(nm||e.k)}</b>`:esc(/^Tema /.test(e.k)?e.k:"Tema "+e.k)+(nm?`<div class="avcs" style="margin:0">${esc(nm.length>70?nm.slice(0,70)+"…":nm)}</div>`:"");
+    const st=e.s?`${e.s.n}/${e.s.tot}${e.s.n?` · ${Math.round(100*e.s.ok/e.s.n)}% bien`:""}`:"";
+    if(!e.est) return `<tr><td>${lbl}</td><td class="avcs">${st||"—"}</td><td>Sin empezar</td><td><button class="avb" data-av-est="${esc(e.k)}">✔ Ya lo he estudiado</button></td></tr>`;
+    const cls=e.falta<0?"late":e.falta===0?"due":"";
+    const niv=["b","r","m"].map(v=>`<button class="avb${(e.c.niv||"r")===v?" on":""}" data-av-niv="${esc(e.k)}|${v}" title="Repaso cada ${IV[v]} días">${NIV[v]}</button>`).join(" ");
+    return `<tr class="${cls}"><td>${lbl}</td><td class="avcs">${st}<br>estudiado ${fmt(e.est)} · último repaso ${fmt(e.ult)}</td><td><b>${e.falta<0?`Repaso atrasado ${-e.falta} días`:e.falta===0?"¡Repaso hoy!":`Repaso el ${fmt(e.prox)} (en ${e.falta} días)`}</b><div style="margin-top:3px">${niv}</div></td><td><button class="avb p" data-av-rev="${esc(e.k)}">✔ Repasado hoy</button></td></tr>`; }).join("");
+  return `<div class="avbox" style="border-color:#7c3aed"><b>🧠 Curva del olvido</b>${due?` · <b style="color:#c62828">${due} tema${due>1?"s":""} para repasar</b>`:""}
+   <p class="avcs">Lo que se estudia se olvida si no se repasa. Cada tema estudiado vuelve a tocar según cómo lo llevas: 😊 bien cada 21 días · 😐 regular cada 15 · 😟 mal cada 7. ${auto?"Un tema cuenta como estudiado al responder 20 preguntas suyas, o si lo marcas.":"Marca cada tema cuando lo termines."}</p>
+   <table class="avtab"><tr><th>Tema</th><th>Preguntas</th><th>Próximo repaso · cómo lo llevas</th><th></th></tr>${rows}</table></div>`;
+}
+function panel(){
+  css(); let o=document.getElementById("avPanel"); if(!o){ o=document.createElement("div"); o.id="avPanel"; o.className="avpanel"; document.body.appendChild(o);
+    o.addEventListener("click",e=>{ if(e.target===o||e.target.closest('[data-av="close"]')) o.remove(); }); }
+  o.innerHTML=`<div class="avpw"><h3><span>🔔 Aviso diario y 🧠 curva del olvido</span><button class="avb" data-av="close">✕ Cerrar</button></h3>${avisoHTML()}${curvaHTML()}</div>`;
+}
+function repinta(){ if(document.getElementById("avPanel")) panel(); }
+function ics(){
+  const url=location.href.split("#")[0], st=hoy().replace(/-/g,"")+"T200000", nm=document.title||"Oposición";
+  const s=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//estudio//avisos//ES","BEGIN:VEVENT","UID:aviso20-"+ID+"-"+Date.now(),"DTSTAMP:"+new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z",
+    "DTSTART:"+st,"DURATION:PT15M","RRULE:FREQ=DAILY","SUMMARY:📚 ¿Has estudiado hoy? "+nm.replace(/[,;\n]/g," "),"DESCRIPTION:Abre la app y mira si hoy has hecho algo: "+url,"URL:"+url,
+    "BEGIN:VALARM","ACTION:DISPLAY","DESCRIPTION:¿Has estudiado hoy?","TRIGGER:PT0M","END:VALARM","END:VEVENT","END:VCALENDAR"].join("\r\n");
+  const A=document.createElement("a"); A.href=URL.createObjectURL(new Blob([s],{type:"text/calendar"})); A.download="aviso_estudio_20h.ics"; document.body.appendChild(A); A.click(); A.remove();
+}
+document.addEventListener("change",e=>{ const c=e.target.closest('[data-av="on"]'); if(!c) return; const d=D(); d.on=c.checked; if(d.on) d.desde=hoy(); save(); repinta(); });
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-av],[data-av-est],[data-av-niv],[data-av-rev]"); if(!b||b.tagName==="INPUT") return;
+  const d=D();
+  if(b.dataset.avEst){ const k=b.dataset.avEst; d.curva[k]=Object.assign(d.curva[k]||{},{est:hoy()}); save(); repinta(); setTimeout(()=>celebrar(),300); return; }
+  if(b.dataset.avNiv){ const [k,v]=b.dataset.avNiv.split("|"); const c=d.curva[k]=d.curva[k]||{}; c.niv=v; if(!c.est){ const e=estado(k); if(e.est) c.est=e.est; } save(); repinta(); return; }
+  if(b.dataset.avRev){ const k=b.dataset.avRev; const c=d.curva[k]=d.curva[k]||{}; if(!c.est){ const e=estado(k); c.est=e.est||hoy(); } c.rev=(c.rev||[]).filter(x=>x!==hoy()).concat([hoy()]); save(); repinta(); return; }
+  const k=b.dataset.av;
+  if(k==="perm"){ try{ Notification.requestPermission().then(repinta); }catch(err){} }
+  else if(k==="ics") ics();
+  else if(k==="t20") veinte(true);
+  else if(k==="tcel") celebrar(true);
+  else if(k==="tvag") vaga(true);
+  else if(k==="nt"){ const n=parseInt((document.getElementById("avNT")||{}).value,10); if(n>0){ d.ntemas=n; TEMAS=null; save(); repinta(); } }
+});
+
+/* ---- botón: junto a 📅 Calendario si existe; si no, flotante ---- */
+function boton(){
+  if(document.getElementById("avBtn")||document.getElementById("avFloat")) return;
+  css(); const cal=document.getElementById("bCal");
+  if(cal){ const b=document.createElement("button"); b.id="avBtn"; b.className=cal.className; b.title="Aviso diario de las 20:00, días que has estudiado y curva del olvido por temas"; b.textContent="🔔 Aviso y curva"; b.onclick=panel; cal.insertAdjacentElement("afterend",b); }
+  else { const b=document.createElement("button"); b.id="avFloat"; b.title="Aviso diario de las 20:00, días que has estudiado y curva del olvido por temas"; b.textContent="🔔🧠"; b.onclick=panel; document.body.appendChild(b); }
+}
+window.avisosEstudio={panel,check,celebrar,vaga,veinte,D,temas};
+const start=()=>{ boton(); setTimeout(check,2500); setInterval(check,60000); };
+document.readyState==="loading"?document.addEventListener("DOMContentLoaded",start):start();
+})();
+</script>
+<!--/AVISOS-ESTUDIO-->
 </body>
 </html>
